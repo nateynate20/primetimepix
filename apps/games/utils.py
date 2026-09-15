@@ -145,6 +145,35 @@ def season_has_started():
     return timezone.now() >= first_kickoff
 
 
+def current_season_start():
+    """Kickoff of the latest season's first game (tz-aware), or None.
+
+    Used to backdate a late member's join date so the standings auto-loss rule
+    holds them responsible for every primetime game already played this season.
+    """
+    from apps.games.models import Game
+
+    season = (
+        Game.objects.order_by('-season')
+        .values_list('season', flat=True)
+        .first()
+    )
+    if season is None:
+        return None
+
+    first_kickoff = (
+        Game.objects.filter(season=season)
+        .order_by('start_time')
+        .values_list('start_time', flat=True)
+        .first()
+    )
+    if first_kickoff is None:
+        return None
+    if timezone.is_naive(first_kickoff):
+        first_kickoff = pytz.UTC.localize(first_kickoff)
+    return first_kickoff
+
+
 def filter_primetime_games(games_queryset):
     """
     Filter games queryset to only include primetime games.

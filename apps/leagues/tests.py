@@ -725,6 +725,114 @@ class TestMemberCountAccuracy:
 
 
 @pytest.mark.django_db
+class TestMembershipOps:
+    """Admin add-late / move-between-leagues, wired to the standings auto-loss
+    rule via joined_at."""
+
+    @pytest.fixture(autouse=True)
+    def _all_primetime(self, monkeypatch):
+        monkeypatch.setattr(Game, 'is_primetime', property(lambda self: True))
+
+    def _played_games(self, n=2):
+        games = []
+        for i in range(n):
+            games.append(Game.objects.create(
+                game_id=f'played_{i}', season=2026, week=1, game_type='regular',
+                start_time=timezone.now() - timedelta(days=3, hours=i),
+                home_team='Kansas City Chiefs', away_team='Buffalo Bills',
+                home_score=27, away_score=24, status='final',
+            ))
+        return games
+
+    # --- add_member -------------------------------------------------------
+    def test_add_late_member_with_catch_up_takes_losses(self, league):
+        from apps.leagues.membership_ops import add_member
+        self._played_games(2)  # two primetime games already finished
+        late = make_user('latejoiner', 'LateTeam')
+
+        membership, created, joined = add_member(late, league, catch_up=True)
+        assert created is True
+        rows = {r['user'].id: r for r in league.get_standings()}
+        # No picks for two already-played games -> two automatic losses.
+        assert rows[late.id]['losses'] == 2
+        assert rows[late.id]['missed'] == 2
+
+    def test_add_member_without_catch_up_has_no_penalty(self, league):
+        from apps.leagues.membership_ops import add_member
+        self._played_games(2)
+        late = make_user('nopenalty', 'NoPenalty')
+
+        add_member(late, league)  # joined_at defaults to now
+        rows = {r['user'].id: r for r in league.get_standings()}
+        assert rows[late.id]['losses'] == 0
+        assert rows[late.id]['missed'] == 0
+
+    def test_add_member_command_catch_up(self, league):
+        from django.core.management import call_command
+        from io import StringIO
+        self._played_games(1)
+        make_user('cmduser', 'CmdTeam')
+        out = StringIO()
+        call_command('add_member', '--user', 'cmduser', '--league', str(league.id),
+                     '--catch-up', stdout=out)
+        assert 'Added cmduser' in out.getvalue()
+        assert LeagueMembership.objects.filter(user__username='cmduser', league=league).exists()
+
+    # --- move_member ------------------------------------------------------
+    def test_move_preserves_join_date_and_carries_picks(self, league):
+        from apps.leagues.membership_ops import move_member
+        from apps.picks.models import Pick
+        source = league
+        target = League.objects.create(name='Destination', commissioner=make_user('destcomm', 'D'),
+                                       sport='NFL', is_approved=True)
+        mover = make_user('mover', 'MoveTeam')
+        # Joined the source a week ago; give them a graded pick there.
+        m = LeagueMembership.objects.create(user=mover, league=source)
+        original_join = timezone.now() - timedelta(days=7)
+        LeagueMembership.objects.filter(pk=m.pk).update(joined_at=original_join)
+        game = self._played_games(1)[0]
+        Pick.objects.create(user=mover, game=game, league=source,
+                            picked_team='Kansas City Chiefs', is_correct=True, points=1)
+
+        summary = move_member(mover, source, target)
+
+        # Membership moved with the SAME join date; source removed.
+        assert not LeagueMembership.objects.filter(user=mover, league=source).exists()
+        tm = LeagueMembership.objects.get(user=mover, league=target)
+        assert abs((tm.joined_at - original_join).total_seconds()) < 1
+        # Pick travelled to the target; source pick removed.
+        assert Pick.objects.filter(user=mover, game=game, league=target).exists()
+        assert not Pick.objects.filter(user=mover, game=game, league=source).exists()
+        assert summary['picks_copied'] == 1
+
+    def test_copy_keeps_source(self, league):
+        from apps.leagues.membership_ops import move_member
+        target = League.objects.create(name='CopyDest', commissioner=make_user('cpc', 'C'),
+                                       sport='NFL', is_approved=True)
+        mover = make_user('copier', 'CopyTeam')
+        LeagueMembership.objects.create(user=mover, league=league)
+
+        move_member(mover, league, target, remove_source=False)
+        assert LeagueMembership.objects.filter(user=mover, league=league).exists()
+        assert LeagueMembership.objects.filter(user=mover, league=target).exists()
+
+    def test_resolvers_and_errors(self, league):
+        from apps.leagues.membership_ops import (
+            MembershipError, resolve_user, resolve_league, move_member,
+        )
+        u = make_user('resolveme', 'R')
+        assert resolve_user('RESOLVEME') == u          # case-insensitive username
+        assert resolve_user('resolveme@test.com') == u  # by email
+        assert resolve_league(str(league.id)) == league
+        with pytest.raises(MembershipError):
+            resolve_user('ghost')
+        with pytest.raises(MembershipError):
+            # Not a member of the source league.
+            move_member(u, league, League.objects.create(
+                name='X', commissioner=make_user('xc', 'X'), sport='NFL', is_approved=True))
+
+
+@pytest.mark.django_db
 class TestOgStandingsImage:
     """The dynamic OG share image renders a PNG for anyone (no login), so link
     crawlers can fetch it, and the public standings page points its card at it."""

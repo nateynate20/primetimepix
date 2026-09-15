@@ -6,6 +6,7 @@ from django.db import models
 from django.contrib.auth import get_user_model
 from django.db.models.signals import post_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -212,7 +213,10 @@ class League(models.Model):
 class LeagueMembership(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     league = models.ForeignKey(League, on_delete=models.CASCADE)
-    joined_at = models.DateTimeField(auto_now_add=True)
+    # default (not auto_now_add) so admins can backdate a join: the standings
+    # auto-loss rule exempts games that locked BEFORE joined_at, so backdating a
+    # late member to the season start makes them take the fair catch-up losses.
+    joined_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         unique_together = ('user', 'league')
