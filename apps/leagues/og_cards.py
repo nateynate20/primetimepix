@@ -141,3 +141,90 @@ def render_standings_card(league, standings, current_week=None):
     buf = io.BytesIO()
     img.save(buf, format='PNG')
     return buf.getvalue()
+
+
+def render_game_picks_card(league, game, away_pickers, home_pickers,
+                           subtitle=None, winner_side=None):
+    """PNG bytes for a single game's "who-picked-who" share card.
+
+    Two panels (away vs home) each list the members who took that side, with a
+    headline count — so a shared link for one game (e.g. Thursday night) unfurls
+    into exactly those picks. ``winner_side`` (0=away, 1=home) highlights the
+    winning panel once the game is final.
+    """
+    from PIL import Image, ImageDraw
+
+    img = Image.new('RGB', (W, H), BG)
+    draw = ImageDraw.Draw(img)
+
+    f_brand = _font('Anton-Regular.ttf', 40)
+    f_kicker = _font('Barlow-Bold.ttf', 28)
+    f_title = _font('Anton-Regular.ttf', 82)
+    f_team = _font('Anton-Regular.ttf', 46)
+    f_count = _font('Anton-Regular.ttf', 44)
+    f_lbl = _font('Barlow-Bold.ttf', 22)
+    f_name = _font('Barlow-SemiBold.ttf', 32)
+    f_foot = _font('Barlow-SemiBold.ttf', 28)
+
+    pad = 64
+
+    # Brand rule + wordmark, league name on the right.
+    draw.rectangle([0, 0, W, 8], fill=NEON)
+    draw.text((pad, 38), 'PRIMETIMEPIX', font=f_brand, fill=NEON)
+    lname = _truncate(draw, league.name.upper(), f_kicker, 480)
+    draw.text((W - pad - draw.textlength(lname, font=f_kicker), 50),
+              lname, font=f_kicker, fill=MUTED)
+
+    # Matchup headline, centered.
+    away = game.away_team.split()[-1] if game.away_team else '?'
+    home = game.home_team.split()[-1] if game.home_team else '?'
+    title = f'{away}  @  {home}'
+    draw.text(((W - draw.textlength(title, font=f_title)) / 2, 112),
+              title, font=f_title, fill=WHITE)
+
+    if subtitle:
+        draw.text(((W - draw.textlength(subtitle, font=f_kicker)) / 2, 214),
+                  subtitle, font=f_kicker, fill=NEON)
+
+    # Two side-by-side panels.
+    gap = 40
+    panel_w = (W - 2 * pad - gap) / 2
+    py0, py1 = 272, H - 92
+    panels = [
+        (away, away_pickers, pad, 0),
+        (home, home_pickers, pad + panel_w + gap, 1),
+    ]
+    for team_nick, pickers, x0, side in panels:
+        x1 = x0 + panel_w
+        won = winner_side == side
+        draw.rounded_rectangle(
+            [x0, py0, x1, py1], radius=18, fill=CARD,
+            outline=NEON if won else None, width=4 if won else 1,
+        )
+        draw.text((x0 + 30, py0 + 22), team_nick, font=f_team,
+                  fill=NEON if won else WHITE)
+        cnt = str(len(pickers))
+        draw.text((x1 - 34 - draw.textlength(cnt, font=f_count), py0 + 24),
+                  cnt, font=f_count, fill=GOLD if won else MUTED)
+        draw.text((x0 + 30, py0 + 82), 'PICKED BY', font=f_lbl, fill=MUTED)
+
+        ny = py0 + 118
+        row_h = 40
+        max_rows = int((py1 - ny - 20) / row_h)
+        shown = pickers[:max_rows]
+        for nm in shown:
+            draw.text((x0 + 30, ny), _truncate(draw, nm, f_name, panel_w - 60),
+                      font=f_name, fill=WHITE)
+            ny += row_h
+        extra = len(pickers) - len(shown)
+        if extra > 0:
+            draw.text((x0 + 30, ny), f'+{extra} more', font=f_name, fill=MUTED)
+        elif not pickers:
+            draw.text((x0 + 30, ny), 'No picks yet', font=f_name, fill=MUTED)
+
+    foot = 'See the full group board \u00b7 primetimepixsports.com'
+    draw.text((pad, H - 56), foot, font=f_foot, fill=MUTED)
+
+    buf = io.BytesIO()
+    img.save(buf, format='PNG')
+    return buf.getvalue()

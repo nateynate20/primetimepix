@@ -115,6 +115,12 @@
                                 {% if g.time_is_tbd %}TBD{% else %}{{ g.display_time_et|date:"D g:i A" }}{% endif %}
                             </div>
                             {% endif %}
+                            <div class="mt-1.5">
+                                <button type="button" class="game-share-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-700/60 hover:text-accent-600 dark:hover:text-neon hover:bg-accent-50 dark:hover:bg-neon/10 transition"
+                                        data-share-url="{{ g.share_url }}" data-share-title="{{ g.share_title }}" title="Share these picks">
+                                    <i class="fas fa-share-nodes"></i><span class="game-share-label">Share</span>
+                                </button>
+                            </div>
                         </th>
                         {% endfor %}
                     </tr>
@@ -236,6 +242,46 @@
             catch (e) { flash('Copy failed'); }
             document.body.removeChild(ta);
         }
+    });
+})();
+
+// Per-game share: each column header shares JUST that matchup's picks via a
+// public link that unfurls into a dedicated card (perfect for a group chat).
+(function () {
+    function copyText(text, onDone) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(
+                function () { onDone(true); }, function () { onDone(false); }
+            );
+            return;
+        }
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta); onDone(ok);
+    }
+
+    document.querySelectorAll('.game-share-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var url = btn.getAttribute('data-share-url');
+            var title = btn.getAttribute('data-share-title') || 'Group picks';
+            var text = '\uD83C\uDFC8 ' + title + '\n' + url;
+            if (window.ptpTrack) ptpTrack('share_game_picks');
+
+            if (navigator.share) {
+                navigator.share({ title: title, text: title, url: url }).catch(function () {});
+                return;
+            }
+            var label = btn.querySelector('.game-share-label');
+            var prev = label ? label.textContent : null;
+            copyText(text, function (ok) {
+                if (!label) return;
+                label.textContent = ok ? 'Copied!' : 'Failed';
+                setTimeout(function () { label.textContent = prev; }, 1800);
+            });
+        });
     });
 })();
 </script>

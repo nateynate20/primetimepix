@@ -189,6 +189,116 @@ def og_standings_image(request, code):
     return resp
 
 
+def _game_pick_sides(league, game):
+    """Return (away_pickers, home_pickers) — member display names on each side of
+    a single game, ordered alphabetically. Used by the per-game share page/card."""
+    from apps.picks.models import Pick
+
+    away, home = [], []
+    picks = (
+        Pick.objects.filter(league=league, game=game)
+        .select_related('user')
+        .order_by('user__username')
+    )
+    for p in picks:
+        if not p.picked_team:
+            continue
+        if p.picked_team == game.away_team:
+            away.append(p.user.username)
+        elif p.picked_team == game.home_team:
+            home.append(p.user.username)
+    return away, home
+
+
+def _game_share_subtitle(game):
+    """Short status line for the share card/page: final score, LIVE, or kickoff."""
+    if game.status == 'final':
+        if game.home_score is not None and game.away_score is not None:
+            return f"FINAL  \u00b7  {game.away_score}\u2013{game.home_score}"
+        return 'FINAL'
+    if game.status == 'in_progress':
+        return 'LIVE NOW'
+    et = game.display_time_et
+    if et and not (et.hour == 0 and et.minute == 0):
+        # e.g. "THU 8:20 PM ET" (portable, no platform-specific strftime flags).
+        hour12 = et.hour % 12 or 12
+        ampm = 'AM' if et.hour < 12 else 'PM'
+        return f"{et.strftime('%a').upper()} {hour12}:{et.minute:02d} {ampm} ET"
+    return 'GROUP PICKS'
+
+
+def public_game_picks(request, code, game_id):
+    """Public, login-free page showing who picked what for ONE game in a league.
+
+    Keyed by the league invite code so a single game's picks (e.g. Thursday
+    night) can be dropped into a group chat and unfurl into just those picks —
+    not the whole board. Mirrors ``public_standings`` for crawlers/CTA."""
+    from apps.games.models import Game
+
+    league = get_object_or_404(League, join_code=code.upper(), is_approved=True)
+    game = get_object_or_404(Game, id=game_id)
+
+    away_pickers, home_pickers = _game_pick_sides(league, game)
+    winner_side = None
+    if game.status == 'final' and game.winner and game.winner != 'tie':
+        winner_side = 'away' if game.winner == game.away_team else 'home'
+
+    is_member = (
+        request.user.is_authenticated
+        and league.members.filter(id=request.user.id).exists()
+    )
+
+    away_nick = game.away_team.split()[-1] if game.away_team else game.away_team
+    home_nick = game.home_team.split()[-1] if game.home_team else game.home_team
+
+    context = {
+        'league': league,
+        'game': game,
+        'away_nick': away_nick,
+        'home_nick': home_nick,
+        'away_pickers': away_pickers,
+        'home_pickers': home_pickers,
+        # Ordered (nick, pickers, side-key) for the two-column template.
+        'sides': [
+            (away_nick, away_pickers, 'away'),
+            (home_nick, home_pickers, 'home'),
+        ],
+        'total_picks': len(away_pickers) + len(home_pickers),
+        'subtitle': _game_share_subtitle(game),
+        'winner_side': winner_side,
+        'is_member': is_member,
+        'join_locked': league.is_join_locked(),
+        'og_image_url': reverse('og_game_picks_image', args=[league.join_code, game.id]),
+    }
+    return render(request, 'leagues/public_game_picks.html', context)
+
+
+def og_game_picks_image(request, code, game_id):
+    """Dynamic Open Graph card (PNG) for a single game's picks."""
+    from django.http import HttpResponse, HttpResponseRedirect
+    from django.templatetags.static import static as static_url
+    from apps.games.models import Game
+    from apps.leagues.og_cards import render_game_picks_card
+
+    league = get_object_or_404(League, join_code=code.upper(), is_approved=True)
+    try:
+        game = Game.objects.get(id=game_id)
+        away_pickers, home_pickers = _game_pick_sides(league, game)
+        winner_side = None
+        if game.status == 'final' and game.winner and game.winner != 'tie':
+            winner_side = 0 if game.winner == game.away_team else 1
+        png = render_game_picks_card(
+            league, game, away_pickers, home_pickers,
+            subtitle=_game_share_subtitle(game), winner_side=winner_side,
+        )
+    except Exception:
+        return HttpResponseRedirect(static_url('images/og-default.png'))
+
+    resp = HttpResponse(png, content_type='image/png')
+    resp['Cache-Control'] = 'public, max-age=300'
+    return resp
+
+
 @login_required
 def league_picks(request, league_id):
     """Group pick sheet: every member's picks for a week's primetime games.
@@ -233,6 +343,13 @@ def league_picks(request, league_id):
         # Midnight kickoff = ESPN hasn't set the real time yet.
         et = g.display_time_et
         g.time_is_tbd = (not et) or (et.hour == 0 and et.minute == 0)
+        # Per-game share: a clean public link that unfurls into just THIS game's
+        # picks (great for dropping one matchup into a group chat).
+        g.share_url = (
+            f"{settings.SITE_URL}"
+            f"{reverse('public_game_picks', args=[league.join_code, g.id])}"
+        )
+        g.share_title = f"{g.away_nick} @ {g.home_nick} — {league.name} picks"
 
     members = list(league.members.all().order_by('username'))
 

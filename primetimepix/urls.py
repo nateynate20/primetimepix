@@ -34,6 +34,12 @@ urlpatterns = [
     # Dynamic Open Graph share image for a league's standings.
     path('og/standings/<str:code>.png', league_views.og_standings_image, name='og_standings_image'),
 
+    # Public, no-login picks for a single game (shareable per-matchup).
+    path('picks/<str:code>/<int:game_id>/', league_views.public_game_picks, name='public_game_picks'),
+
+    # Dynamic Open Graph share image for a single game's picks.
+    path('og/picks/<str:code>/<int:game_id>.png', league_views.og_game_picks_image, name='og_game_picks_image'),
+
     # SEO
     path('robots.txt', views.robots_txt, name='robots_txt'),
     path('sitemap.xml', views.sitemap_xml, name='sitemap_xml'),

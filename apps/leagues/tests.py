@@ -857,6 +857,66 @@ class TestMembershipOps:
 
 
 @pytest.mark.django_db
+class TestPerGamePicksShare:
+    """Each game can be shared on its own: a public, login-free page + dedicated
+    OG card showing just that matchup's picks (great for a group chat)."""
+
+    @pytest.fixture(autouse=True)
+    def _all_primetime(self, monkeypatch):
+        monkeypatch.setattr(Game, 'is_primetime', property(lambda self: True))
+
+    def _game_with_picks(self, league):
+        game = Game.objects.create(
+            game_id='share_g1', season=2026, week=3, game_type='regular',
+            start_time=timezone.now() + timedelta(days=2),
+            home_team='Philadelphia Eagles', away_team='Dallas Cowboys',
+            status='scheduled',
+        )
+        from apps.picks.models import Pick
+        LeagueMembership.objects.get_or_create(user=league.commissioner, league=league)
+        Pick.objects.create(user=league.commissioner, game=game, league=league,
+                            picked_team='Dallas Cowboys')
+        member = make_user('gsharer', 'GShare')
+        LeagueMembership.objects.get_or_create(user=member, league=league)
+        Pick.objects.create(user=member, game=game, league=league,
+                            picked_team='Philadelphia Eagles')
+        return game, member
+
+    def test_public_game_picks_shows_both_sides(self, league):
+        game, member = self._game_with_picks(league)
+        body = Client().get(
+            reverse('public_game_picks', args=[league.join_code, game.id])
+        ).content.decode()
+        # Matchup + who took each side, no login required.
+        assert 'Cowboys' in body and 'Eagles' in body
+        assert league.commissioner.username in body   # took Cowboys
+        assert 'gsharer' in body                       # took Eagles
+        # Card points at the dedicated per-game OG image.
+        assert reverse('og_game_picks_image', args=[league.join_code, game.id]) in body
+
+    def test_og_game_image_is_png(self, league):
+        game, _ = self._game_with_picks(league)
+        resp = Client().get(reverse('og_game_picks_image', args=[league.join_code, game.id]))
+        assert resp.status_code == 200
+        assert resp['Content-Type'] == 'image/png'
+        assert resp.content[:8] == b'\x89PNG\r\n\x1a\n'
+        assert 'max-age' in resp.get('Cache-Control', '')
+
+    def test_group_board_has_per_game_share_links(self, league):
+        game, member = self._game_with_picks(league)
+        client = Client()
+        client.force_login(member)
+        body = client.get(reverse('league_picks', args=[league.id]) + '?week=3').content.decode()
+        # Each game column carries a share button targeting its own public page.
+        assert 'game-share-btn' in body
+        assert reverse('public_game_picks', args=[league.join_code, game.id]) in body
+
+    def test_invalid_game_is_404(self, league):
+        resp = Client().get(reverse('public_game_picks', args=[league.join_code, 999999]))
+        assert resp.status_code == 404
+
+
+@pytest.mark.django_db
 class TestOgStandingsImage:
     """The dynamic OG share image renders a PNG for anyone (no login), so link
     crawlers can fetch it, and the public standings page points its card at it."""

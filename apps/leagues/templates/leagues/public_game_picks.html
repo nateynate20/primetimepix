@@ -1,0 +1,74 @@
+{% extends 'nflpix/base.html' %}
+{% load static %}
+
+{% block title %}{{ away_nick }} @ {{ home_nick }} picks — {{ league.name }}{% endblock %}
+{% block meta_description %}See who picked {{ away_nick }} vs {{ home_nick }} in {{ league.name }} on PrimeTimePix — free NFL primetime pick'em.{% endblock %}
+{% block og_title %}🏈 {{ away_nick }} @ {{ home_nick }} — {{ league.name }} picks{% endblock %}
+{% block og_description %}{{ total_picks }} pick{{ total_picks|pluralize }} in {{ league.name }}: {{ away_nick }} {{ away_pickers|length }} · {{ home_nick }} {{ home_pickers|length }}. See who's on which side — free NFL pick'em on PrimeTimePix.{% endblock %}
+{% block og_image %}{{ request.scheme }}://{{ request.get_host }}{{ og_image_url }}{% endblock %}
+{% block twitter_image %}{{ request.scheme }}://{{ request.get_host }}{{ og_image_url }}{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto px-4 py-8">
+
+    <!-- Header -->
+    <div class="text-center mb-6">
+        <a href="{% url 'landing_page' %}" class="inline-block mb-4">
+            <img src="{% static 'images/logo-light.png' %}" alt="PrimeTimePix" class="h-9 w-auto mx-auto block dark:hidden">
+            <img src="{% static 'images/logo.png' %}" alt="PrimeTimePix" class="h-9 w-auto mx-auto hidden dark:block drop-shadow-[0_0_10px_rgba(57,255,20,0.4)]">
+        </a>
+        <p class="text-xs font-black uppercase tracking-widest text-accent-600 dark:text-neon mb-1">{{ league.name }} · Group Picks</p>
+        <h1 class="text-3xl font-black font-display uppercase tracking-tight text-gray-900 dark:text-white">
+            {{ away_nick }} <span class="text-gray-400">@</span> {{ home_nick }}
+        </h1>
+        <p class="text-sm font-bold text-gray-500 dark:text-gray-400 mt-1">{{ subtitle }}</p>
+    </div>
+
+    <!-- Two sides -->
+    <div class="grid grid-cols-2 gap-3 sm:gap-4">
+        {% for nick, pickers, side in sides %}
+        <div class="rounded-xl border p-4 {% if winner_side == side %}border-accent-500 dark:border-neon bg-accent-50/50 dark:bg-neon/5{% else %}border-gray-200 dark:border-gray-700 bg-white dark:bg-surface-800{% endif %}">
+            <div class="flex items-baseline justify-between mb-2">
+                <span class="text-lg font-black font-display uppercase {% if winner_side == side %}text-accent-700 dark:text-neon{% else %}text-gray-900 dark:text-white{% endif %}">{{ nick }}{% if winner_side == side %} <i class="fas fa-trophy text-amber-500 text-sm"></i>{% endif %}</span>
+                <span class="text-2xl font-black {% if winner_side == side %}text-accent-600 dark:text-neon{% else %}text-gray-400 dark:text-gray-500{% endif %}">{{ pickers|length }}</span>
+            </div>
+            <p class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-gray-500 mb-2">Picked by</p>
+            {% if pickers %}
+            <ul class="space-y-1">
+                {% for name in pickers %}
+                <li class="text-sm font-semibold text-gray-700 dark:text-gray-200 truncate">{{ name }}</li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="text-sm text-gray-400 dark:text-gray-500">No picks yet</p>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- CTA -->
+    <div class="mt-6">
+        {% if is_member %}
+        <a href="{% url 'league_picks' league.id %}" class="block w-full text-center bg-accent-600 dark:bg-neon text-white dark:text-black font-bold py-3 px-4 rounded-lg text-sm hover:opacity-90 transition">
+            <i class="fas fa-people-group mr-2"></i>See the full group board
+        </a>
+        {% elif join_locked %}
+        <div class="bg-gray-50 dark:bg-surface-800 border border-gray-200 dark:border-gray-700 rounded-xl p-4 text-center">
+            <p class="text-sm font-bold text-gray-700 dark:text-gray-300"><i class="fas fa-lock mr-1 text-amber-500"></i>Joining is closed for this season</p>
+            <a href="{% url 'signup' %}" class="inline-block mt-2 text-sm font-bold text-accent-600 dark:text-neon hover:underline">Sign up free and start your own league &rarr;</a>
+        </div>
+        {% else %}
+        <a href="{% url 'public_standings' league.join_code %}" class="block w-full text-center bg-accent-600 dark:bg-neon text-white dark:text-black font-bold py-3 px-4 rounded-lg text-sm hover:opacity-90 transition">
+            <i class="fas fa-trophy mr-2"></i>See {{ league.name }} standings
+        </a>
+        {% endif %}
+    </div>
+
+    {% if not is_member %}
+    <div class="mt-4 text-center">
+        <p class="text-sm text-gray-500 dark:text-gray-400">Free NFL primetime pick'em with friends — 30 seconds a week.</p>
+        <a href="{% url 'landing_page' %}" class="inline-block mt-1 text-sm font-bold text-accent-600 dark:text-neon hover:underline">What is PrimeTimePix? &rarr;</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
