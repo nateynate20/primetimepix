@@ -78,7 +78,11 @@ USE_TZ = True
 
 # Static & media
 STATIC_URL = '/static/'
-STATICFILES_DIRS = [BASE_DIR / 'primetimepix' / 'static']  # dev only
+# Project static lives in the 'primetimepix' app's static/ dir, which is
+# auto-discovered by the AppDirectoriesFinder — so no extra dir is needed here.
+# (The old BASE_DIR/'primetimepix'/'static' entry pointed at a nonexistent
+# nested path and only produced a harmless staticfiles.W004 warning.)
+STATICFILES_DIRS = []
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
