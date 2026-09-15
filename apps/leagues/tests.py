@@ -816,6 +816,30 @@ class TestMembershipOps:
         assert LeagueMembership.objects.filter(user=mover, league=league).exists()
         assert LeagueMembership.objects.filter(user=mover, league=target).exists()
 
+    def test_copy_picks_carries_record_for_already_moved_user(self, league):
+        """When a member was moved via admin (membership only), copy_picks brings
+        their graded record into the new league so they aren't stuck at 0-0."""
+        from apps.leagues.membership_ops import copy_picks
+        from apps.picks.models import Pick
+        old = League.objects.create(name='Solo Ghost Town', commissioner=make_user('sgc', 'S'),
+                                    sport='NFL', is_approved=True)
+        active = league  # the busy league they were moved into
+        user = make_user('carryover', 'CarryTeam')
+        # They only ever had a membership + picks in the old league.
+        LeagueMembership.objects.create(user=user, league=old)
+        game = self._played_games(1)[0]
+        Pick.objects.create(user=user, game=game, league=old,
+                            picked_team='Kansas City Chiefs', is_correct=True, points=1)
+        # Admin already moved just the membership into the active league:
+        LeagueMembership.objects.create(user=user, league=active)
+
+        summary = copy_picks(user, old, active)
+        assert summary['copied'] == 1
+        # Record now shows in the active league's standings.
+        rows = {r['user'].id: r for r in active.get_standings()}
+        assert rows[user.id]['wins'] == 1
+        assert Pick.objects.filter(user=user, game=game, league=active).exists()
+
     def test_resolvers_and_errors(self, league):
         from apps.leagues.membership_ops import (
             MembershipError, resolve_user, resolve_league, move_member,

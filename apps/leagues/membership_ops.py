@@ -158,3 +158,63 @@ def move_member(user, source_league, target_league, *, keep_date=True,
         'picks_removed': picks_removed,
         'source_removed': remove_source,
     }
+
+
+@transaction.atomic
+def copy_picks(user, source_league, target_league, *, remove_source=False,
+               overwrite=False, ensure_membership=True):
+    """Copy a user's graded picks from one league to another.
+
+    Unlike ``move_member`` this does NOT need a source membership — use it when
+    the membership was already moved (e.g. via the admin) but the picks were left
+    behind in the old league, so the user's record didn't travel with them.
+
+    * ``overwrite`` updates picks that already exist in the target league.
+    * ``remove_source`` deletes the source picks afterwards (a true move).
+    * ``ensure_membership`` makes sure the user is a member of the target league
+      (otherwise they wouldn't appear in its standings).
+    """
+    from apps.picks.models import Pick
+
+    if source_league.id == target_league.id:
+        raise MembershipError('Source and target leagues are the same.')
+
+    if ensure_membership:
+        LeagueMembership.objects.get_or_create(user=user, league=target_league)
+
+    copied = skipped = 0
+    for src in Pick.objects.filter(user=user, league=source_league):
+        obj, made = Pick.objects.get_or_create(
+            user=user, game=src.game, league=target_league,
+            defaults={
+                'picked_team': src.picked_team,
+                'confidence': src.confidence,
+                'is_correct': src.is_correct,
+                'points': src.points,
+            },
+        )
+        if made:
+            copied += 1
+        elif overwrite:
+            obj.picked_team = src.picked_team
+            obj.confidence = src.confidence
+            obj.is_correct = src.is_correct
+            obj.points = src.points
+            obj.save(update_fields=['picked_team', 'confidence', 'is_correct', 'points'])
+            copied += 1
+        else:
+            skipped += 1
+
+    removed = 0
+    if remove_source:
+        removed = Pick.objects.filter(user=user, league=source_league).count()
+        Pick.objects.filter(user=user, league=source_league).delete()
+
+    return {
+        'user': user.username,
+        'from': source_league.name,
+        'to': target_league.name,
+        'copied': copied,
+        'skipped': skipped,
+        'removed': removed,
+    }
