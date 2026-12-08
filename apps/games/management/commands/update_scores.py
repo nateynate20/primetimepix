@@ -5,6 +5,16 @@ import requests
 from apps.games.models import Game
 from apps.picks.models import Pick
 
+ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
+ESPN_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    ),
+    "Accept": "application/json",
+}
+
+
 class Command(BaseCommand):
     help = 'Update scores for recent and live games'
 
@@ -100,13 +110,23 @@ class Command(BaseCommand):
     def _update_game_score(self, game):
         """Fetch and update score for a single game."""
         for game_date in self._candidate_dates(game):
-            url = f"https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates={game_date}"
             try:
-                response = requests.get(url, timeout=10)
+                response = requests.get(
+                    ESPN_SCOREBOARD_URL, params={"dates": game_date},
+                    headers=ESPN_HEADERS, timeout=10,
+                )
                 if response.status_code != 200:
+                    self.stdout.write(self.style.WARNING(
+                        f"ESPN {game_date}: HTTP {response.status_code} "
+                        f"{response.text[:200]!r}"
+                    ))
                     continue
 
                 events = response.json().get('events', [])
+                if not events:
+                    self.stdout.write(self.style.WARNING(
+                        f"ESPN {game_date}: 200 but no events"
+                    ))
                 for event in events:
                     if self._match_game(game, event):
                         return self._update_from_event(game, event)
@@ -114,6 +134,10 @@ class Command(BaseCommand):
                 self.stdout.write(f"API error: {e}")
                 continue
 
+        self.stdout.write(
+            f"No ESPN match for {game.away_team} @ {game.home_team} "
+            f"(tried {', '.join(self._candidate_dates(game))})"
+        )
         return False
     
     def _match_game(self, game, event):
