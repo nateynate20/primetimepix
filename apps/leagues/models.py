@@ -120,6 +120,10 @@ class League(models.Model):
         kicked off (pick window closed) which a member did NOT pick counts
         against them, so no-shows can't dodge losses by simply not picking.
         Members aren't penalised for games that locked before they joined.
+
+        Only games that are primetime *now* count. When the NFL flexes a game
+        out of primetime, picks already made on it are void (nobody else can
+        see or pick it); a game flexed in counts like any other.
         """
         from apps.picks.models import Pick
         from apps.games.models import Game
@@ -146,10 +150,17 @@ class League(models.Model):
             for m in LeagueMembership.objects.filter(league=self)
         }
 
+        picked_games = Game.objects.filter(
+            id__in=Pick.objects.filter(league=self).values('game_id')
+        )
+        primetime_ids = [g.id for g in picked_games if g.is_primetime]
+
         standings = []
 
         for member in self.members.all():
-            picks = Pick.objects.filter(user=member, league=self)
+            picks = Pick.objects.filter(
+                user=member, league=self, game_id__in=primetime_ids
+            )
 
             wins = picks.filter(is_correct=True).count()
             graded_losses = picks.filter(is_correct=False).count()

@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
+import pytz
 from django.test import Client
 from django.urls import reverse
 from django.contrib.auth import get_user_model
@@ -1011,6 +1012,46 @@ class TestAutomaticLossForMissedPicks:
         rows = {r['user'].id: r for r in league.get_standings()}
         assert rows[latecomer.id]['missed'] == 0
         assert rows[latecomer.id]['losses'] == 0
+
+
+@pytest.mark.django_db
+class TestFlexedGames:
+    """When the NFL flexes a game out of primetime, picks already made on it
+    are void; the game flexed into the slot counts (including misses)."""
+
+    def test_pick_on_flexed_out_game_is_void(self, league):
+        from apps.picks.models import Pick
+        eastern = pytz.timezone('US/Eastern')
+        picker = league.commissioner
+        LeagueMembership.objects.filter(user=picker, league=league).update(
+            joined_at=timezone.now() - timedelta(days=60)
+        )
+        # Was Sunday night when picked; flexed to a Sunday 4:25 PM ET kickoff.
+        flexed_out = Game.objects.create(
+            game_id='flex_out', season=2026, week=12, game_type='regular',
+            start_time=eastern.localize(datetime(2026, 11, 29, 16, 25)),
+            home_team='Los Angeles Chargers', away_team='New England Patriots',
+            home_score=17, away_score=24, status='final',
+        )
+        # Flexed into the Sunday night slot after the pick was made.
+        Game.objects.create(
+            game_id='flex_in', season=2026, week=12, game_type='regular',
+            start_time=eastern.localize(datetime(2026, 11, 29, 20, 20)),
+            home_team='Cleveland Browns', away_team='Las Vegas Raiders',
+            home_score=13, away_score=16, status='final',
+        )
+        p = Pick.objects.create(
+            user=picker, game=flexed_out, league=league,
+            picked_team='New England Patriots',
+        )
+        p.calculate_result()
+        assert p.is_correct is True
+
+        row = next(r for r in league.get_standings() if r['user'] == picker)
+        assert row['wins'] == 0
+        assert row['total_points'] == 0
+        assert row['missed'] == 1
+        assert row['losses'] == 1
 
 
 @pytest.mark.django_db

@@ -23,6 +23,12 @@ from apps.picks.models import Pick, UserStats, LeagueStats
 from apps.picks.services import PickService
 
 
+@pytest.fixture(autouse=True)
+def _all_primetime(monkeypatch):
+    # Standings only count primetime games; these slates use relative times.
+    monkeypatch.setattr(Game, 'is_primetime', property(lambda self: True))
+
+
 def _make_open_game(game_id, home, away, week=1):
     """A future, still-pickable game."""
     return Game.objects.create(
