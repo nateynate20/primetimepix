@@ -1,9 +1,11 @@
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 import requests
+from apps.games.espn import SCOREBOARD_URL, fetch_scoreboard
 from apps.games.models import Game
 import pytz
 from datetime import datetime, timedelta
+from urllib.parse import urlencode
 import time
 
 class Command(BaseCommand):
@@ -91,14 +93,14 @@ class Command(BaseCommand):
             self.stdout.write(f"Fetching games for {current_date.strftime('%Y-%m-%d')}...")
             
             # Regular season
-            url = f"https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&dates={date_str}"
-            result_counts = self._fetch_and_process(url, season, 'regular', dry_run)
+            params = {'seasontype': 2, 'dates': date_str}
+            result_counts = self._fetch_and_process(params, season, 'regular', dry_run)
             created += result_counts[0]
             updated += result_counts[1]
             
             # Playoffs
-            url = f"https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=3&dates={date_str}"
-            result_counts = self._fetch_and_process(url, season, 'playoff', dry_run)
+            params = {'seasontype': 3, 'dates': date_str}
+            result_counts = self._fetch_and_process(params, season, 'playoff', dry_run)
             created += result_counts[0]
             updated += result_counts[1]
             
@@ -129,18 +131,16 @@ class Command(BaseCommand):
     def _sync_week_data(self, season, week, season_type, dry_run=False):
         """Sync data for a specific week and season type"""
         season_type_num = 2 if season_type == 'regular' else 3
-        url = f"https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype={season_type_num}&week={week}&dates={season}"
-        return self._fetch_and_process(url, season, season_type, dry_run)
+        params = {'seasontype': season_type_num, 'week': week, 'dates': season}
+        return self._fetch_and_process(params, season, season_type, dry_run)
 
-    def _fetch_and_process(self, url, season, default_type, dry_run=False):
-        """Helper method to fetch and process games from a URL"""
+    def _fetch_and_process(self, params, season, default_type, dry_run=False):
+        """Helper method to fetch and process games for scoreboard params"""
         created, updated = 0, 0
+        url = f"{SCOREBOARD_URL}?{urlencode(params)}"
         
         try:
-            response = requests.get(url, headers={
-                "Accept": "application/json",
-                "User-Agent": "NFL-Picks-App/1.0"
-            }, timeout=30)
+            response, _ = fetch_scoreboard(params, timeout=30)
             
             if response.status_code == 200:
                 data = response.json()

@@ -31,6 +31,101 @@ class TestUpdateScoresEspnDate:
         assert game.start_time.strftime('%Y%m%d') == '20260910'  # the old buggy value
 
 
+class _FakeResponse:
+    def __init__(self, status_code, payload=None):
+        self.status_code = status_code
+        self._payload = payload or {}
+        self.content = b'{}'
+        self.text = '' if status_code == 200 else 'Access Denied'
+        self.headers = {'Content-Type': 'application/json'}
+
+    def json(self):
+        return self._payload
+
+
+class TestEspnProxyFallback:
+    """ESPN 403s the cron containers but not the web service, so the jobs
+    retry through the web app's token-protected proxy."""
+
+    def test_falls_back_to_web_proxy_on_403(self, monkeypatch, settings):
+        from apps.games import espn
+        settings.SITE_URL = 'https://example.test'
+        calls = []
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            calls.append((url, params, headers))
+            return _FakeResponse(403 if url == espn.SCOREBOARD_URL else 200)
+
+        monkeypatch.setattr(espn.requests, 'get', fake_get)
+        response, via_proxy = espn.fetch_scoreboard({'dates': '20261203'})
+
+        assert via_proxy is True and response.status_code == 200
+        proxy_url, params, headers = calls[1]
+        assert proxy_url == 'https://example.test/games/internal/espn-scoreboard/'
+        assert params == {'dates': '20261203'}
+        assert headers[espn.PROXY_TOKEN_HEADER] == espn.proxy_token()
+
+    def test_no_proxy_when_direct_succeeds(self, monkeypatch):
+        from apps.games import espn
+        monkeypatch.setattr(espn.requests, 'get', lambda *a, **k: _FakeResponse(200))
+        _, via_proxy = espn.fetch_scoreboard({'dates': '20261203'})
+        assert via_proxy is False
+
+    def test_params_limited_to_numeric_scoreboard_filters(self):
+        from apps.games.espn import clean_params
+        assert clean_params({'dates': '20261203', 'week': 13, 'url': 'x', 'seasontype': '2;x'}) == {
+            'dates': '20261203', 'week': '13',
+        }
+
+
+@pytest.mark.django_db
+class TestEspnProxyView:
+    def test_rejects_missing_or_bad_token(self, client):
+        url = '/games/internal/espn-scoreboard/?dates=20261203'
+        assert client.get(url).status_code == 403
+        assert client.get(url, HTTP_X_ESPN_PROXY_TOKEN='nope').status_code == 403
+
+    def test_forwards_scoreboard_with_valid_token(self, client, monkeypatch):
+        from apps.games import espn
+        seen = {}
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            seen.update(url=url, params=params)
+            return _FakeResponse(200)
+
+        monkeypatch.setattr(espn.requests, 'get', fake_get)
+        resp = client.get(
+            '/games/internal/espn-scoreboard/?dates=20261203&evil=1',
+            HTTP_X_ESPN_PROXY_TOKEN=espn.proxy_token(),
+        )
+        assert resp.status_code == 200
+        assert seen == {'url': espn.SCOREBOARD_URL, 'params': {'dates': '20261203'}}
+
+
+@pytest.mark.django_db
+class TestUpdateScoresFetchesEachDateOnce:
+    def test_one_fetch_per_date(self, monkeypatch):
+        from io import StringIO
+        from django.core.management import call_command
+        from apps.games.management.commands import update_scores
+        start = timezone.now() - timedelta(hours=2)
+        for i in range(3):
+            Game.objects.create(
+                game_id=f'same_day_{i}', season=2026, week=13, game_type='regular',
+                start_time=start, home_team=f'Home {i}', away_team=f'Away {i}',
+                status='scheduled',
+            )
+        fetched = []
+
+        def fake_fetch(params, timeout=15):
+            fetched.append(params['dates'])
+            return _FakeResponse(200, {'events': []}), False
+
+        monkeypatch.setattr(update_scores, 'fetch_scoreboard', fake_fetch)
+        call_command('update_scores', stdout=StringIO())
+        assert len(fetched) == len(set(fetched))
+
+
 @pytest.mark.django_db
 class TestGameWinner:
     def test_home_team_wins(self, finished_game):

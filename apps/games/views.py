@@ -1,9 +1,15 @@
 from datetime import timedelta
+
+import requests
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
+from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db.models import Q
+from django.views.decorators.http import require_GET
+from . import espn
 from .models import Game
 
 def get_current_week_dates():
@@ -86,3 +92,19 @@ def weekly_score_view(request):
         'show_all_weeks': week_param == 'all',  # flag for template
     }
     return render(request, 'views_score.html', context)
+
+
+@require_GET
+def espn_scoreboard_proxy(request):
+    """Fetch the ESPN scoreboard for the cron jobs, whose IPs ESPN blocks."""
+    token = request.headers.get(espn.PROXY_TOKEN_HEADER, '')
+    if not constant_time_compare(token, espn.proxy_token()):
+        return HttpResponseForbidden()
+    try:
+        response = espn.fetch_direct(request.GET)
+    except requests.RequestException:
+        return HttpResponse(status=502)
+    return HttpResponse(
+        response.content, status=response.status_code,
+        content_type=response.headers.get('Content-Type', 'application/json'),
+    )

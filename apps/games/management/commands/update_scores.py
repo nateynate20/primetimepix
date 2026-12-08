@@ -1,18 +1,9 @@
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 from datetime import timedelta
-import requests
 from apps.games.models import Game
+from apps.games.espn import fetch_scoreboard
 from apps.picks.models import Pick
-
-ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
-ESPN_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-    ),
-    "Accept": "application/json",
-}
 
 
 class Command(BaseCommand):
@@ -34,6 +25,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         days_back = options['days']
         live_only = options['live_only']
+        self._events_cache = {}
         
         # Calculate date range
         end_date = timezone.now()
@@ -110,29 +102,9 @@ class Command(BaseCommand):
     def _update_game_score(self, game):
         """Fetch and update score for a single game."""
         for game_date in self._candidate_dates(game):
-            try:
-                response = requests.get(
-                    ESPN_SCOREBOARD_URL, params={"dates": game_date},
-                    headers=ESPN_HEADERS, timeout=10,
-                )
-                if response.status_code != 200:
-                    self.stdout.write(self.style.WARNING(
-                        f"ESPN {game_date}: HTTP {response.status_code} "
-                        f"{response.text[:200]!r}"
-                    ))
-                    continue
-
-                events = response.json().get('events', [])
-                if not events:
-                    self.stdout.write(self.style.WARNING(
-                        f"ESPN {game_date}: 200 but no events"
-                    ))
-                for event in events:
-                    if self._match_game(game, event):
-                        return self._update_from_event(game, event)
-            except Exception as e:
-                self.stdout.write(f"API error: {e}")
-                continue
+            for event in self._events_for(game_date):
+                if self._match_game(game, event):
+                    return self._update_from_event(game, event)
 
         self.stdout.write(
             f"No ESPN match for {game.away_team} @ {game.home_team} "
@@ -140,6 +112,33 @@ class Command(BaseCommand):
         )
         return False
     
+    def _events_for(self, game_date):
+        """ESPN events for one scoreboard date, fetched once per run."""
+        cache = self._events_cache
+        if game_date in cache:
+            return cache[game_date]
+
+        events = []
+        try:
+            response, via_proxy = fetch_scoreboard({"dates": game_date})
+            if response.status_code != 200:
+                self.stdout.write(self.style.WARNING(
+                    f"ESPN {game_date}{' (via web proxy)' if via_proxy else ''}: "
+                    f"HTTP {response.status_code} {response.text[:200]!r}"
+                ))
+            else:
+                events = response.json().get('events', [])
+                if via_proxy:
+                    self.stdout.write(f"ESPN {game_date}: fetched via web proxy")
+                if not events:
+                    self.stdout.write(self.style.WARNING(
+                        f"ESPN {game_date}: 200 but no events"
+                    ))
+        except Exception as e:
+            self.stdout.write(f"API error: {e}")
+        cache[game_date] = events
+        return events
+
     def _match_game(self, game, event):
         """Check if ESPN event matches our game"""
         competitors = event.get('competitions', [{}])[0].get('competitors', [])
