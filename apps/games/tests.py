@@ -54,16 +54,30 @@ class TestEspnProxyFallback:
 
         def fake_get(url, params=None, headers=None, timeout=None):
             calls.append((url, params, headers))
-            return _FakeResponse(403 if url == espn.SCOREBOARD_URL else 200)
+            return _FakeResponse(403 if url in espn.SCOREBOARD_URLS else 200)
 
         monkeypatch.setattr(espn.requests, 'get', fake_get)
         response, via_proxy = espn.fetch_scoreboard({'dates': '20261203'})
 
         assert via_proxy is True and response.status_code == 200
-        proxy_url, params, headers = calls[1]
+        assert [c[0] for c in calls[:2]] == list(espn.SCOREBOARD_URLS)
+        proxy_url, params, headers = calls[2]
         assert proxy_url == 'https://example.test/games/internal/espn-scoreboard/'
         assert params == {'dates': '20261203'}
         assert headers[espn.PROXY_TOKEN_HEADER] == espn.proxy_token()
+
+    def test_tries_next_espn_host_before_proxy(self, monkeypatch):
+        from apps.games import espn
+        calls = []
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            calls.append(url)
+            return _FakeResponse(403 if url == espn.SCOREBOARD_URLS[0] else 200)
+
+        monkeypatch.setattr(espn.requests, 'get', fake_get)
+        response, via_proxy = espn.fetch_scoreboard({'dates': '20261203'})
+        assert via_proxy is False and response.status_code == 200
+        assert calls == list(espn.SCOREBOARD_URLS)
 
     def test_no_proxy_when_direct_succeeds(self, monkeypatch):
         from apps.games import espn

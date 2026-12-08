@@ -1,15 +1,21 @@
 """ESPN scoreboard access shared by the score and schedule cron jobs.
 
-ESPN's edge returns 403 to the Railway cron containers' egress IPs while the
-web service is still allowed through, so on a 403 the jobs fetch the same
-scoreboard via the web app's token-protected proxy view instead.
+ESPN's edge returns 403 to Railway egress IPs on site.api.espn.com while
+site.web.api.espn.com serves the identical scoreboard, so hosts are tried in
+order. If every host 403s, the jobs fetch via the web app's token-protected
+proxy view instead.
 """
 import requests
 from django.conf import settings
 from django.urls import reverse
 from django.utils.crypto import salted_hmac
 
-SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
+SCOREBOARD_PATH = "/apis/site/v2/sports/football/nfl/scoreboard"
+SCOREBOARD_URLS = (
+    "https://site.web.api.espn.com" + SCOREBOARD_PATH,
+    "https://site.api.espn.com" + SCOREBOARD_PATH,
+)
+SCOREBOARD_URL = SCOREBOARD_URLS[0]
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -34,9 +40,13 @@ def clean_params(params):
 
 
 def fetch_direct(params, timeout=15):
-    return requests.get(
-        SCOREBOARD_URL, params=clean_params(params), headers=HEADERS, timeout=timeout,
-    )
+    for url in SCOREBOARD_URLS:
+        response = requests.get(
+            url, params=clean_params(params), headers=HEADERS, timeout=timeout,
+        )
+        if response.status_code != 403:
+            break
+    return response
 
 
 def fetch_scoreboard(params, timeout=15):
